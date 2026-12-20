@@ -1,0 +1,20 @@
+{
+  "csv_sha256": "76274b691b16a6c49d3f159c883398e03ccd6d1ee12d9d8ee38f4b4b98551a89",
+  "rows": 284807,
+  "frauds": 492,
+  "repeated_rows_after_first": 1081,
+  "splits": {
+    "train": {
+      "rows": 144786,
+      "frauds": 281
+    },
+    "validation": {
+      "rows": 47445,
+      "frauds": 96
+    },
+    "test": {
+      "rows": 92576,
+      "frauds": 115
+    }
+  }
+}
