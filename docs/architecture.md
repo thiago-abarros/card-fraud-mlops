@@ -1,86 +1,65 @@
-# Arquitetura e decisões de engenharia
+# Arquitetura e decisões
 
-## Escopo e componentes
+## Separação entre engenharia de dados e MLOps
 
-Uma pessoa, execução em notebook com Docker, processamento em lote e inferência local. A demonstração precisa funcionar com CPU. A arquitetura medalhão organiza o estado dos dados. A arquitetura hexagonal organiza as dependências do código, permitindo substituir a origem e testar a lógica fora do orquestrador.
-
-| Componente | Responsabilidade e justificativa | Limitação assumida |
-|---|---|---|
-| Prefect 3 | Agenda, dependências, mapeamento de tarefas, tentativas e UI. Permite transformar funções Python testáveis em tarefas observáveis. | O ambiente local depende do host ligado. O mesmo fluxo aceita disparo manual. |
-| MLflow 3 | Experimentos, assinatura, artefatos, registro e consulta do campeão. O Prefect controla a ordem e a política de promoção. | Atribuir um alias e carregar o modelo no servidor são ações distintas. |
-| PostgreSQL 16 | Um serviço, bancos e usuários separados para Prefect, MLflow e aplicação. Chaves únicas e transações protegem a publicação. | Ponto único de falha local. Reinício testa persistência, não recuperação de desastre. |
-| Volume Docker e Parquet | Bronze preserva CSV. Silver e Gold usam Parquet tipado, adequado ao tamanho e às leituras analíticas. MLflow serve seus artefatos por HTTP em outro volume. | Volume compartilhado local. Distribuição entre máquinas exigiria armazenamento comum, por exemplo S3. |
-| Python 3.12, uv, pytest e Ruff | Mesmo pacote para worker, testes e API. Lockfile e imagens fixadas após um teste de compatibilidade. | Testar o alvo de produção e o Dev Container para detectar dependências instaladas só em desenvolvimento. |
-| FastAPI | Contrato explícito, validação de 29 campos e resposta com versão do modelo. | Os atributos PCA já vêm calculados. A API recebe vetores compatíveis com a base. |
-
-### Topologia prevista
+O fluxo de dados não importa estimadores. A esteira de ML lê a feature store pelo contrato `transaction_risk_v1`. Ela pode ser disparada sem download da fonte. O fluxo agendado vincula os dois pelo identificador imutável do dataset. Nenhum DataFrame atravessa a fronteira do Prefect.
 
 ```mermaid
 flowchart LR
-    P["Prefect server"] --> D["Provisionar pool e deployment"]
-    D --> W["Worker · pool process"]
-    W --> S["Volume de dados"]
-    W --> DB[("PostgreSQL · auditoria")]
+    U["Prefect server"] --> W["Worker · process"]
+    U --> P[("Postgres · prefect")]
+    W --> L["Volume lake"]
+    W --> F[("Postgres · fraud")]
     W --> M["MLflow Tracking e Registry"]
-    M --> MA["Volume de artefatos"]
-    M --> MD[("PostgreSQL · mlflow")]
-    P --> PD[("PostgreSQL · prefect")]
-    M --> A["FastAPI"]
-    A --> C["Cliente de demonstração"]
+    M --> A["Volume artifacts"]
+    M --> D[("Postgres · mlflow")]
+    S["FastAPI"] --> M
+    S --> F
+    W --> S
 ```
 
-Compose cria os bancos, aguarda healthchecks e executa migrações, registro do pool e deployment de forma idempotente. Worker e API de pontuação usam o código empacotado na imagem. O servidor Prefect coordena o fluxo. A API inicia com liveness ativo e readiness explícito até existir um modelo aprovado. O fluxo pode publicar o primeiro modelo independentemente do estado da API. Prever portas locais configuráveis, por exemplo 4260 para Prefect, 5060 para MLflow e 8060 para FastAPI. Apenas essas interfaces ficam disponíveis em loopback.
+| Módulo | Responsabilidade |
+|---|---|
+| [contracts.py](../src/card_fraud/contracts.py) | Campos, versão da visão, origem aprovada e identidades. |
+| [data](../src/card_fraud/data) | Adaptadores da fonte e transformações de Bronze a Gold. |
+| [feature_store.py](../src/card_fraud/feature_store.py) | Registro, materialização, recuperação offline e consulta online. |
+| [db.py](../src/card_fraud/db.py) e [SQL](../sql/schema.sql) | Sessões, locks, auditoria, chaves e índices. |
+| [mlops](../src/card_fraud/mlops) | Estimadores, política independente de serviços, tracking e publicação. |
+| [orchestration](../src/card_fraud/orchestration) | Tasks, dependências, paralelismo, retries, hooks e deployments. |
+| [serving](../src/card_fraud/serving) | Validação dos vetores, consulta por ID e cache por versão. |
+| [operate.py](../scripts/operate.py) | Cliente de operação e conferência de ponta a ponta. |
 
-## Pacotes previstos
+O desenho separa domínio, casos de uso e adaptadores por responsabilidade. A política e as transformações podem ser testadas sem servidor. Prefect 3.7.6 orquestra Python em um pool de processos com dois fluxos concorrentes. Cada fluxo de ML possui limite de duas tarefas em paralelo e cada estimador usa um thread. O MLflow 3.18.1 centraliza as métricas e o ciclo de vida dos artefatos. O Postgres usa três bancos com usuários separados no mesmo serviço local. Volumes Docker atendem a uma máquina. Um cluster precisaria de armazenamento compartilhado e controle de acesso.
 
-```text
-src/card_fraud/
-  domain/           contracts.py, metrics.py, promotion.py
-  application/      ports.py, ingest.py, prepare.py, train.py, publish.py
-  adapters/         kaggle.py, parquet.py, postgres.py, mlflow.py
-  orchestration/    flows.py, tasks.py, callbacks.py
-  serving/          api.py, model_loader.py
-  settings.py
-sql/migrations/     tabelas de controle, índices, restrições e permissões
-tests/              unit/, contract/, integration/, e2e/, fixtures/
-scripts/            profile_source.py, deploy.py, verify.py
-notebooks/          exploração e consumo de artefatos publicados
-docs/               arquitetura, contratos, testes, relatório e pitch
-.devcontainer/      configuração do editor e ambiente de desenvolvimento
-.github/workflows/  integração contínua
-Dockerfile  compose.yaml  Makefile  pyproject.toml  uv.lock
-```
+## Contratos e persistência
 
-- **Domínio** define contratos de entrada e saída, métricas e política de promoção. As funções recebem valores e retornam decisões com motivo.
-- **Aplicação** organiza os casos de uso. Portas pequenas como `Source.fetch`, `DatasetStore.publish` e `ModelRegistry.promote` isolam efeitos externos. Implementar as portas conforme as necessidades dos casos de uso.
-- **Adaptadores** traduzem formatos, gravam artefatos e lidam com HTTP e SQL. O modo de demonstração substitui a origem e usa um namespace próprio.
-- **Orquestração** monta dependências, paraleliza e registra estados. As tarefas trocam referências e contagens. A transformação deve poder ser chamada por um teste sem Prefect.
-- **Serving** carrega o pipeline treinado com seu pré-processamento. O notebook lê os resultados persistidos. Nenhum passo essencial exige execução manual de células.
-
-## Sequência operacional
-
-1. O deployment diário `card-fraud-batch` às 07h de Brasília (`0 7 * * *`, `America/Sao_Paulo`) verifica a versão configurada e o manifesto. Para o dataset estático, uma nova execução sem mudança termina com `SKIPPED_UNCHANGED` no registro da aplicação e estado Completed no Prefect. Uma versão de fonte, contrato, código ou configuração nova invalida apenas as etapas dependentes. Incluir disparo manual com o mesmo fluxo. Demonstrar também um disparo automático real com agenda de teste curta e restaurar a agenda diária.
-2. `ingest → validate → build_features` prepara os conjuntos. Validar a existência e integridade dos artefatos antes de reutilizá-los. Um arquivo ausente exige recuperação da etapa correspondente.
-3. Mapear o treinamento por configuração com limite inicial de dois concorrentes e um thread por estimador. O baseline e os candidatos usam a mesma divisão temporal. Um filho com falha impede a decisão sobre o lote incompleto.
-4. A avaliação reúne apenas métricas de validação e referências a artefatos. A política decide promover ou rejeitar. O teste final é executado só para uma especificação congelada. A API deve informar o modelo efetivamente carregado.
-5. A fila simulada grava posição e score por transação e versão. Cruzar com rótulos apenas na avaliação. O painel mínimo é um resumo consultável por SQL e uma tabela de métricas por execução. Notebook e gráficos entram depois dos testes essenciais.
-
-## Consistência e recuperação
-
-| Objeto | Identidade estável | Tratamento de replay |
+| Camada | Identidade e conteúdo | Garantia |
 |---|---|---|
-| Fonte | `dataset_id`, versão e digest do CSV | Validar em área temporária, promover arquivo completo e registrar manifesto. Detectar mudanças inesperadas da mesma versão. |
-| Silver e Gold | Digest da entrada, versão do contrato e configuração da transformação | Escrever em área isolada, validar contagens e publicar ponteiro no banco por transação. Leitores só usam versões confirmadas. |
-| Treino | Digest Gold, algoritmo, parâmetros, seed, código e lockfile | Reutilizar resultado confirmado. Uma restrição única reserva a chave. Distinguir tentativa operacional de treino lógico. |
-| Registro | Nome do modelo, chave de treino e URI do artefato | Sob lock por modelo, procurar versão pela origem antes de criar. Registrar intenção e reconciliar alias e versão após interrupção. |
-| Fila | `dataset_id, model_version, policy_version, transaction_id` | Substituir o conjunto do lote e da política em uma transação, com verificação de cardinalidade. |
-| Auditoria | ID de flow e tentativa | Preservar tentativas inclusive em replays. Conferir separadamente a cardinalidade de negócio. |
+| Bronze | CSV da versão 3, identificado pelo SHA-256, ou fonte sintética determinística | Baixar em diretório temporário, verificar tamanho e digest e substituir atomicamente. A rotina diária valida e reutiliza a cópia verificada. |
+| Silver | Um registro por digest do CSV e posição original, tempo em segundos, valor decimal, alvo binário e componentes numéricos | Conferir ordem temporal, campos, tipos, finitude e precisão. Gravar índices e motivo em quarentena para violações de linha. Rejeitar o lote inteiro antes da publicação. |
+| Gold | Agregados por hora relativa, atributos por janela e rótulos em Parquet separado | Conferir totais e chaves. Cada tentativa escreve em diretório próprio. O leitor recebe apenas a versão confirmada. |
+| Feature store | `datasets.manifest` contém colunas, digest dos arquivos, divisão, versão da visão e ID do fluxo | `offline` recupera atributos e rótulos alinhados por ID. `online_features` materializa somente os 29 atributos da janela de teste, sem rótulo, para simular o consumo. |
+| Registro e fila | Chave de experimento, algoritmo, ID da execução, versão MLflow e posição | Uma linha por algoritmo no treino e uma por posição e transação no experimento aprovado. |
 
-O PostgreSQL e o MLflow não compartilham uma transação. Registrar a intenção de promoção, guardar o alias anterior, criar ou localizar a versão, validar o artefato, atualizar o alias, recarregar e testar a API. Confirmar a publicação no banco somente depois do teste. Em falha, restaurar o alias anterior quando aplicável, manter o modelo anterior em memória e reconciliar antes de nova promoção. Simular queda entre o registro e a confirmação para provar que não se cria outra versão. Uma execução interrompida precisa de mecanismo de retomada de reservas sob lock.
+A feature store é uma implementação local sobre Parquet e PostgreSQL. O caso de uso tem uma observação por transação, sem histórico por cliente. Não há junções com atributos calculados depois do evento. Os agregados horários incluem rótulos e ficam exclusivamente no consumo analítico.
 
-## Operação e segurança
+### Reprocessamento
 
-- Timeouts de conexão e leitura configuráveis. Repetir apenas timeout, falha transitória de conexão, HTTP 429 ou 5xx, com até três novas tentativas e espera exponencial limitada. Respeitar Retry-After dentro do orçamento. Contrato inválido, acesso negado e checksum divergente falham imediatamente.
-- Logs JSON em UTC com `flow_run_id`, `dataset_id`, etapa, tentativa, duração, contagens, código de decisão e `mlflow_run_id`. Callback final com alerta simulado. Usar o mesmo ID para navegar entre Prefect, MLflow e auditoria.
-- O download público deve funcionar sem segredo. Se houver autenticação, injetar credenciais localmente com Secret Block ou segredo montado. Não emitir headers, URLs assinadas, linhas da base ou vetores de inferência em logs e prints.
-- Isolar ambientes `demo` e `real` por caminho, experimentos, registro, chaves e instância de inferência. A API de demonstração fica restrita à rede interna do Compose. A simulação não pode mover o campeão real. O CI usa amostras sintéticas versionadas, volumes efêmeros e nenhum segredo externo.
+A identidade da versão de dados considera a fonte, a visão, o lockfile e o conteúdo dos módulos de dados e contratos. O treino incorpora a versão dos dados, digest dos módulos de ML e o cenário. Mudanças de lógica ou dependências geram nova identidade. `make replay` reconstrói o lote em diretório separado e compara os hashes antes de reaproveitar uma versão íntegra. Para testar sem rede, use `make replay SOURCE=local` com o ZIP local.
+
+Locks consultivos do PostgreSQL serializam a preparação por lote, o treinamento por configuração e a publicação por modelo. A transação da feature store publica o ponteiro para Parquet, a tabela horária e os vetores online em conjunto. A fila só é confirmada com a decisão aprovada. A auditoria continua registrando cada tentativa.
+
+### Recuperação e limites
+
+1. Uma falha de rede, HTTP 429 ou 5xx na Bronze admite três novas tentativas com esperas de 2, 4 e 8 segundos. Há timeouts de conexão e leitura. Erros permanentes interrompem a execução. Hooks de falha registram alerta simulado.
+2. O MLflow mantém quatro execuções por comparação completa. A referência permanece no tracking. Os três candidatos são registrados com aliases próprios. O registro consulta o ID da execução antes de criar uma versão.
+3. A publicação grava `PENDING` e a versão anterior. O teste reservado e uma previsão de verificação na API usam a versão candidata. Só após a comparação do score o alias muda. Enquanto houver pendência, os endpoints públicos consultam o campeão anterior.
+4. Uma exceção na publicação restaura o alias anterior e remove a intenção pendente. A próxima publicação reconcilia intenções deixadas por interrupções. Uma nova decisão de desempenho inferior conserva o campeão. O serviço responde 503 se não puder consultar o registro ou não houver versão compatível.
+
+O banco, o sistema de arquivos e o MLflow não compartilham transação. Uma queda abrupta pode deixar arquivos sem referência e execuções de tracking sem confirmação no banco. A identidade do resultado publicado é preservada. A indisponibilidade do host ou dos volumes requer intervenção. A solução é voltada ao laboratório, sem alta disponibilidade, credenciais de produção ou bloqueio de compras.
+
+## Operação
+
+A configuração [Compose](../compose.yaml) executa `setup` depois que Prefect e MLflow ficam saudáveis. O serviço cria o esquema da aplicação, registros, pool e deployments. O worker inicia quando a API está viva, mesmo sem modelo. O Prefect usa a agenda local em `America/Sao_Paulo`. Os registros do worker e os campos temporais do banco usam UTC. A UI pode exibir o fuso do navegador. Use `flow_run_id` na auditoria e nas tags do MLflow para correlacionar os eventos.
+
+Referências técnicas utilizadas no desenho incluem [deployments em Python](https://docs.prefect.io/v3/how-to-guides/deployments/deploy-via-python) e [versões e aliases do MLflow](https://mlflow.org/docs/latest/ml/model-registry/workflow/).
