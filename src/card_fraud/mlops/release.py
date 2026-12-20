@@ -79,9 +79,11 @@ def promote(space, manifest, experiment, candidates):
     with exclusive(name) as db:
         recover(db, client, name, space)
         prior = db.execute(
-            "SELECT state FROM releases WHERE experiment=%s", (experiment,)
+            "SELECT state, run_id FROM releases WHERE experiment=%s", (experiment,)
         ).fetchone()
         if prior:
+            # A previous attempt may have committed in PostgreSQL before the tag was written.
+            client.set_tag(prior["run_id"], "decision", prior["state"])
             return {"decision": "SKIPPED_UNCHANGED", "previous": prior["state"]}
         versions = {c.algorithm: register(db, client, name, dataset, c) for c in candidates[1:]}
         version = versions[best.algorithm]
@@ -109,7 +111,6 @@ def promote(space, manifest, experiment, candidates):
             verify_api(space, version, rows[0])
             client.set_registered_model_alias(name, "champion", version)
             mlflow.log_metrics({"test_" + k: v for k, v in metrics.items()}, run_id=best.run_id)
-            client.set_tag(best.run_id, "decision", decision)
             with db.transaction():
                 with db.cursor().copy("COPY review_queue FROM STDIN") as copy:
                     for row in rows:
@@ -121,4 +122,6 @@ def promote(space, manifest, experiment, candidates):
         except Exception:
             recover(db, client, name, space)
             raise
+        # Tag failures after commit must never roll back a confirmed champion.
+        client.set_tag(best.run_id, "decision", decision)
         return {**result, "test": metrics}
