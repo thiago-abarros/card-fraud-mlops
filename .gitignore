@@ -17,3 +17,6 @@ data/
 mlruns/
 mlartifacts/
 prefect_home/
+
+*.log
+.coverage

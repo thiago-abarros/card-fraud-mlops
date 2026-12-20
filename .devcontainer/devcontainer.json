@@ -1,0 +1,19 @@
+{
+  "name": "Card Fraud | Data & MLOps",
+  "dockerComposeFile": ["../compose.yaml", "compose.yaml"],
+  "service": "dev",
+  "runServices": ["dev"],
+  "workspaceFolder": "/app",
+  "shutdownAction": "stopCompose",
+  "overrideCommand": false,
+  "postCreateCommand": "uv sync --locked && make status",
+  "customizations": {"vscode": {
+    "extensions": ["ms-python.python","charliermarsh.ruff","redhat.vscode-yaml","tamasfe.even-better-toml","mtxr.sqltools","mtxr.sqltools-driver-pg"],
+    "settings": {
+      "python.defaultInterpreterPath": "/opt/venv/bin/python",
+      "ruff.path": ["/opt/venv/bin/ruff"],
+      "remote.autoForwardPorts": false,
+      "sqltools.connections": [{"name":"Fraud analytics","driver":"PostgreSQL","server":"db","port":5432,"database":"fraud","username":"fraud","password":"local_fraud"}]
+    }
+  }}
+}

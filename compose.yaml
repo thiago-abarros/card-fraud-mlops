@@ -1,0 +1,107 @@
+name: card-fraud-mlops
+x-app: &app
+  image: card-fraud-runtime
+  build:
+    context: .
+    target: runtime
+  environment: &client
+    DATABASE_URL: postgresql://fraud:local_fraud@db/fraud
+    PREFECT_API_URL: http://prefect:4200/api
+    MLFLOW_TRACKING_URI: http://mlflow:5000
+    PREFECT_URL: http://localhost:${PREFECT_PORT:-4260}
+    MLFLOW_URL: http://localhost:${MLFLOW_PORT:-5060}
+    SERVING_URL: http://localhost:${API_PORT:-8060}
+    LAKE: /lake
+    LOCAL_ZIP: /input/creditcard.zip
+    SCHEDULE: ${SCHEDULE:-0 7 * * *}
+    SCHEDULE_SOURCE: ${SCHEDULE_SOURCE:-kaggle}
+    MLFLOW_HTTP_REQUEST_MAX_RETRIES: "2"
+    MLFLOW_HTTP_REQUEST_TIMEOUT: "20"
+    PREFECT_LOGGING_HANDLERS_CONSOLE_FORMATTER: json
+    PREFECT_LOGGING_COLORS: "false"
+    TZ: UTC
+  volumes:
+    - lake:/lake
+    - ./data:/input:ro
+x-health: &health
+  interval: 5s
+  timeout: 5s
+  retries: 45
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_PASSWORD: local_bootstrap
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      <<: *health
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+  prefect:
+    <<: *app
+    environment:
+      PREFECT_API_DATABASE_CONNECTION_URL: postgresql+asyncpg://prefect:local_prefect@db/prefect
+      PREFECT_SERVER_UI_API_URL: http://localhost:${PREFECT_PORT:-4260}/api
+    volumes: []
+    depends_on:
+      db: {condition: service_healthy}
+    command: [prefect, server, start, --host, 0.0.0.0]
+    ports: ["127.0.0.1:${PREFECT_PORT:-4260}:4200"]
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://localhost:4200/api/health')"]
+  mlflow:
+    <<: *app
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql+psycopg2://mlflow:local_mlflow@db/mlflow
+    depends_on:
+      db: {condition: service_healthy}
+    command: [mlflow, server, --host, 0.0.0.0, --port, "5000", --workers, "1", --serve-artifacts, --artifacts-destination, /artifacts, --allowed-hosts, "mlflow:5000,localhost:*,127.0.0.1:*"]
+    volumes: [artifacts:/artifacts]
+    ports: ["127.0.0.1:${MLFLOW_PORT:-5060}:5000"]
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://localhost:5000/health')"]
+  setup:
+    <<: *app
+    depends_on:
+      prefect: {condition: service_healthy}
+      mlflow: {condition: service_healthy}
+    command: [python, -m, card_fraud.orchestration.deploy]
+  api:
+    <<: *app
+    depends_on:
+      setup: {condition: service_completed_successfully}
+    command: [uvicorn, card_fraud.serving.api:app, --host, 0.0.0.0, --port, "8000"]
+    ports: ["127.0.0.1:${API_PORT:-8060}:8000"]
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://localhost:8000/health')"]
+  worker:
+    <<: *app
+    depends_on:
+      api: {condition: service_healthy}
+    command: [prefect, worker, start, --pool, card-fraud-batch, --type, process, --limit, "2", --with-healthcheck]
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://localhost:8080/health')"]
+  dev:
+    image: card-fraud-dev
+    build:
+      context: .
+      target: development
+    profiles: [dev]
+    depends_on:
+      worker: {condition: service_healthy}
+    environment:
+      <<: *client
+      IN_DEV_CONTAINER: "1"
+    volumes:
+      - .:/app
+      - lake:/lake
+      - ./data:/input:ro
+volumes:
+  db:
+  artifacts:
+  lake:
