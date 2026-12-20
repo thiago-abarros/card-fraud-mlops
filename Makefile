@@ -9,11 +9,11 @@ RUN := docker compose exec -T worker python scripts/operate.py
 DEV := docker compose run --rm --no-deps dev uv run --locked
 endif
 
-.PHONY: help up down logs status data mlops run run-local demo challenge verify verify-demo report smoke-failures replay test lint format ci
+.PHONY: help up down logs status data mlops run run-local demo challenge verify verify-demo report smoke-failures smoke-rollback replay test lint format ci
 help:
 	@echo "Host: up | down | logs"
 	@echo "Host + Dev Container: status | data | mlops | run | run-local | replay | report | verify"
-	@echo "Demo: demo | verify-demo | challenge | smoke-failures"
+	@echo "Demo: demo | verify-demo | challenge | smoke-failures | smoke-rollback"
 	@echo "Development: test | lint | format | ci"
 	@echo "SOURCE=kaggle (default), local or demo"
 ifeq ($(IN_DEV_CONTAINER),1)
@@ -40,6 +40,12 @@ run-local:
 	$(RUN) run --source local
 replay:
 	$(RUN) run --source $(SOURCE) --refresh
+smoke-rollback:
+ifeq ($(IN_DEV_CONTAINER),1)
+	CHECK_ROLLBACK=1 uv run --locked pytest -q tests/integration
+else
+	docker compose run --rm --no-deps -e CHECK_ROLLBACK=1 dev uv run --locked pytest -q tests/integration
+endif
 smoke-failures:
 	$(RUN) failures
 test:

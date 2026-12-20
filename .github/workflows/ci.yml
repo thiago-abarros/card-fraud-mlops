@@ -19,6 +19,7 @@ jobs:
           make demo
           make verify-demo
           make replay SOURCE=demo
+          make smoke-rollback
           make challenge
           make smoke-failures
       - if: failure()
