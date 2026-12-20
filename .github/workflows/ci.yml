@@ -1,0 +1,27 @@
+name: Validate platform
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the isolated stack
+        run: make up
+        env:
+          SCHEDULE_SOURCE: demo
+      - name: Check formatting, contracts and serving
+        run: make ci
+      - name: Exercise promotion, replay and rejection
+        run: |
+          make demo
+          make verify-demo
+          make replay SOURCE=demo
+          make challenge
+          make smoke-failures
+      - if: failure()
+        run: docker compose logs --tail 120
+      - if: always()
+        run: make down
