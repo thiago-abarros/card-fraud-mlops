@@ -4,7 +4,7 @@
 
 Neste experimento histórico, o XGBoost identificou **94 das 115 fraudes** com 462 revisões. Restaram 21 fraudes fora da fila e 368 revisões de transações legítimas. O orçamento de 0,5% é uma hipótese didática. Os dados cobrem dois dias de 2013. O projeto simula apoio à revisão humana e não autoriza bloqueios reais.
 
-[Relatório de execução](docs/evidencias.pdf) · [Arquitetura](docs/architecture.md) · [Modelagem e Kaggle](docs/modeling.md) · [Testes e critérios](docs/acceptance.md) · [Roteiro do pitch](docs/pitch.md)
+[Relatório de execução](docs/evidencias.pdf) · [Por que Prefect?](docs/architecture.md#por-que-prefect) · [Arquitetura](docs/architecture.md) · [Modelagem e Kaggle](docs/modeling.md) · [Testes e critérios](docs/acceptance.md) · [Roteiro do pitch](docs/pitch.md)
 
 ## Dois pipelines, um contrato
 

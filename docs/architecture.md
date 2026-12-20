@@ -1,8 +1,26 @@
 # Arquitetura e decisões
 
+## Por que Prefect?
+
+O projeto precisa atender a três situações operacionais. A equipe de dados pode corrigir e republicar um lote. A equipe de ML pode comparar modelos com uma versão já publicada. A rotina diária precisa executar as duas etapas em ordem e preservar a identidade do lote. O Prefect permite registrar os mesmos fluxos Python como deployments independentes e chamá-los como subfluxos na execução diária. Assim, o caminho manual e o agendado compartilham as mesmas regras de validação e publicação.
+
+| Deployment | Disparo | Entrada e resultado |
+|---|---|---|
+| `medallion/data` | `make data` | Lê a origem, prepara Bronze, Silver e Gold, publica a visão de atributos e devolve o ID da versão. |
+| `model-lifecycle/mlops` | `make mlops` | Lê a versão indicada ou a publicação mais recente do ambiente. Compara os candidatos e registra a decisão de promoção. |
+| `card-fraud/daily` | `make run` ou 07h em Brasília | Executa os dois subfluxos. Passa explicitamente o ID devolvido pelo primeiro ao segundo. É o único deployment com agenda própria. |
+
+**Exemplo de consistência.** Se uma execução diária publicar o lote A e outra execução publicar B logo depois, o treino da primeira ainda receberá A. Se a publicação de A falhar, o fluxo pai para antes do treino. A agenda é diária, mas a fonte histórica é fixa. O reprocessamento sem mudanças reaproveita os resultados confirmados.
+
+**Por que orquestrar em Python?** A função de ingestão distingue falhas transitórias de violações do contrato. A tarefa Bronze aplica [retentativas seletivas](https://docs.prefect.io/v3/how-to-guides/workflows/retries). Na comparação, o fluxo [submete os treinos concorrentes](https://docs.prefect.io/v3/how-to-guides/workflows/run-work-concurrently) e aguarda os quatro resultados. Se um treino falhar, a promoção não recebe uma comparação incompleta. O limite de dois treinos por execução controla o uso de CPU e memória no notebook.
+
+**Como investigar uma falha?** O Prefect mostra a etapa, as tentativas e o estado da execução. O MLflow permite conferir quais parâmetros, métricas e artefatos determinaram a escolha. O PostgreSQL registra qual lote e qual decisão foram confirmados. Por exemplo, `REJECTED_REGRESSION` com o fluxo concluído significa que a comparação foi válida e o campeão foi preservado. Um fluxo `Failed` exige investigar o erro operacional.
+
+O custo dessa escolha é manter servidor, worker e banco ativos para cumprir a agenda. O pool de processos executa no host do laboratório e não oferece recuperação automática se o computador estiver desligado. A idempotência depende das chaves e transações da aplicação. Veja [os fluxos](../src/card_fraud/orchestration/flows.py) e [o registro dos deployments](../src/card_fraud/orchestration/deploy.py).
+
 ## Separação entre engenharia de dados e MLOps
 
-O fluxo de dados não importa estimadores. A esteira de ML lê a feature store pelo contrato `transaction_risk_v1`. Ela pode ser disparada sem download da fonte. O fluxo agendado vincula os dois pelo identificador imutável do dataset. Nenhum DataFrame atravessa a fronteira do Prefect.
+As transformações de dados são independentes dos estimadores. A esteira de ML lê a feature store pelo contrato `transaction_risk_v1`. Ela pode ser disparada sem download da fonte. O fluxo agendado vincula os dois pelo identificador imutável do dataset. Nenhum DataFrame atravessa a fronteira do Prefect.
 
 ```mermaid
 flowchart LR
