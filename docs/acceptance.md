@@ -1,47 +1,39 @@
-# Critérios de aceite e reprodução
+# Validação do laboratório
 
-A única execução concluída é a [verificação do arquivo de origem](../README.md). Esta página especifica o que implementar, testar e capturar. Os comandos de operação a seguir são contratos planejados para o Makefile.
+Os resultados abaixo foram observados no ambiente local com Docker Compose 2.38.2 em Apple Silicon. As interfaces constam no [relatório de evidências](evidencias.pdf). IDs e versões variam em outro ambiente. O [README](../README.md) contém os comandos de inicialização e a solução para download bloqueado.
 
-## Como comprovar cada critério
-
-| Requisito do trabalho | Implementação prevista | Teste e evidência de aceite |
+| Critério | Como reproduzir | Evidência observada |
 |---|---|---|
-| Execução automática | deployment agendado | E01 · A UI identifica a origem agendada e o worker executa o fluxo sem clique. Mostrar agenda diária restaurada após o teste. |
-| Resiliência | retentativas e callback | E02 · Simular 503 seguido de 200 e depois falha persistente. Mostrar sucesso no segundo pedido, quatro tentativas no segundo cenário e alerta final. |
-| Idempotência | identidades, locks e reconciliação | E03 · Comparar contagens, digest, versão e alias antes e depois do replay e da retomada. |
-| Modularização | domínio, aplicação e adaptadores | E04 · Testar contratos, cortes temporais, ranking e promoção sem subir serviços. Mostrar CI e estrutura do código. |
-| Persistência | PostgreSQL, volumes e artefatos MLflow | E05 · Reiniciar o Compose com os volumes preservados e recuperar a mesma fila e previsão. |
-| Observabilidade | logs UTC e IDs correlacionados | E06 · Partir de um ID no Prefect e localizar o registro SQL, a execução MLflow e a versão servida. |
-| Docker e execução a partir do repositório | Compose e imagens fixadas | E07 · Mostrar clone limpo, `docker compose up`, saúde dos serviços e execução de ponta a ponta. |
-| Medalhão, tema 4.2 | Bronze, Silver e Gold | E08 · Conferir manifesto, quarentena, agregados horários, contagens e separação temporal. |
-| ML completo, tema 4.3 | comparação, tracking, registro e serviço | E09 · Exibir experimentos e decisão, conferir `@champion` e comparar uma previsão com o lote. Mostrar os dois caminhos da política em ambiente controlado. |
+| Execução automática | Conferir o deployment `card-fraud/daily` no Prefect. Para um ensaio curto em ambiente separado, usar a configuração abaixo. | Execução sintética automática `01a29584-6bc4-7438-942d-f2235976f69d` concluída. Confirmadas a restauração de `0 7 * * *` e a zona `America/Sao_Paulo`. |
+| Resiliência | `make smoke-failures`. Abrir os dois IDs retornados. | A falha transitória `4dda462f-98bf-4f04-bbec-69175c4db655` se recuperou. A persistente `9ae599da-6d37-49cf-a3d2-8923859899af` terminou com alerta após quatro tentativas. |
+| Idempotência | Em terminais separados executar `make run` e `make replay SOURCE=local` com o ZIP verificado. Rodar [analytics.sql](../sql/analytics.sql). | Após os dois disparos a versão 3 permaneceu ativa, com 462 registros e 462 IDs distintos. |
+| Modularização | `make ci` para Ruff, contratos, métricas, política e API. | 25 testes independentes aprovados. O teste de banco exige um lote demo e roda separadamente. |
+| Persistência | `make demo` e `make smoke-rollback`. Depois reiniciar com volumes preservados e executar `make verify`. | Os testes de integração cobrem o rollback da feature store, a falha de gravação da fila e a retomada da sincronização com o MLflow. Após recriar os serviços, a API manteve a versão e o score reais. |
+| Observabilidade | Comparar `make report` com os IDs da tabela `audit`, o Prefect e as tags MLflow. | Fluxo de ML `04ce6bf3-8d46-4c58-b394-c5ad57d4929d` e execução XGBoost `273a35995907401f953feff16aa2e200`. |
+| Medalhão | `make data` e primeira consulta de [analytics.sql](../sql/analytics.sql). | 284.807 linhas, 492 fraudes e uma visão com 29 atributos. |
+| MLOps | `make mlops` e `make verify`. Em seguida `make demo` e `make challenge`. | Promoção real, paridade nas duas rotas da API a 0,000001 e rejeição por empate na simulação `7e21a95a-b517-4746-b140-497bc58d4aeb`. |
+| Reprodutibilidade | Em clone limpo, executar `docker compose up --build`, `make data SOURCE=demo`, `make mlops SOURCE=demo`, `make replay SOURCE=demo` e `make verify-demo`. | Clone local independente com volumes novos. As duas verificações do lote sintético retornaram o mesmo ID de treino e 13 revisões. |
 
-Os dois temas são escolhas de projeto. A rubrica distribui **30 pontos para o pipeline, 10 para a documentação e 10 para o pitch**. Registrar o problema, arquitetura, justificativas, reprodução do zero e decisões no repositório. Incluir vídeo de 5 a 10 minutos com demonstração funcional e instruções de acesso. Conferir os três entregáveis antes de postar o link na plataforma da disciplina.
+## Agenda acelerada
 
-## Percurso previsto para o avaliador
+No terminal do host, em um clone separado e com as portas livres, configure um projeto Compose próprio. A agenda curta deve ser usada apenas durante a demonstração sintética.
 
-1. Usar uma máquina com Git e Docker Compose v2. Clonar como descrito no README. A inicialização padrão deve funcionar com `docker compose up`, sem make ou Python local. Em segundo plano, usar `docker compose up --build -d` e `docker compose ps -a`. Serviços de inicialização devem sair com código 0. A API pode aguardar o modelo.
-2. Abrir Prefect em `http://localhost:4260`, MLflow em `http://localhost:5060` e a documentação da API em `http://localhost:8060/docs`. Conferir pool, worker, deployment e agenda. Registrar portas efetivas em `make status`.
-3. Executar `make demo` para o fluxo sintético determinístico com saída isolada. Usar `make verify-demo` para comprovar promoção, rejeição e previsões da demonstração sem alterar o registro real.
-4. Executar `make run` para disparar a coleta real e aguardar o resultado. Se a rede bloquear a fonte, usar o ZIP do guia de diagnóstico e `make run-local` com validação de hash. Comparar os totais da camada Gold e abrir os experimentos. Verificar decisão e justificativa.
-5. Usar `make verify` para confrontar auditoria, versão, score e fila do campeão real. Na primeira rejeição sem campeão, comprovar resposta 503 e motivo registrado. O comando deve informar esse estado explicitamente.
-6. Repetir `make run` com a mesma entrada. Usar `make replay` para exercitar também o reprocessamento forçado com a mesma identidade. Executar `make smoke-failures` em modo isolado e conferir E02 e E03.
-7. Parar com `docker compose down`, subir novamente e conferir E05. Não remover os volumes neste teste. Para validar um clone novo usar outro nome de projeto Compose e volumes próprios.
+```sh
+export COMPOSE_PROJECT_NAME=fraud-schedule-test
+export PREFECT_PORT=14260 MLFLOW_PORT=15080 API_PORT=18060
+SCHEDULE='* * * * *' SCHEDULE_SOURCE=demo make up
+```
 
-No Dev Container, `make test` e `make lint` usam uv, incluindo `uv sync --locked`, pytest e Ruff. Os comandos de operação do fluxo devem chamar as APIs internas pela rede Compose e ter versões equivalentes no host. Reservar o ciclo de vida do Docker ao terminal do host. Testar ambos os contextos e explicitar no `make help` onde cada alvo funciona.
+Aguarde a próxima virada de minuto e confira em Runs a execução automática. Para repor a agenda diária padrão no ambiente de teste e parar os serviços, use um terminal sem substituições persistentes de agenda no `.env`.
 
-## Testes de regressão e falhas
+```sh
+docker compose run --rm --no-deps setup
+make down
+unset COMPOSE_PROJECT_NAME PREFECT_PORT MLFLOW_PORT API_PORT
+```
 
-| Injeção ou entrada | Resultado esperado |
-|---|---|
-| 403, ZIP truncado, esquema inválido, valor negativo, NaN ou classe desconhecida | Falhar sem repetição automática de erros permanentes. Identificar o motivo e preservar a publicação anterior. |
-| 86.399, 86.400, 129.599 e 129.600 segundos | Janelas treino, validação, validação e teste, respectivamente. Verificar exclusão de alvo, tempo e ID do vetor. |
-| 1.000 itens, 10 fraudes e 3 fraudes no top 5 | Precisão de 60% e recall de 30%. Empate resolvido pelo ID. Sem positivos ou K zero interrompe a avaliação. |
-| Dois fluxos para o mesmo arquivo e parâmetros | Uma versão lógica de cada camada e treino. Mesmo conjunto de IDs na fila. Duas tentativas visíveis na auditoria. |
-| Queda após gravar Parquet e antes do commit | Leitores preservam a referência anterior. A retomada valida ou descarta o artefato incompleto. |
-| Um treino falha ou MLflow fica indisponível | Fluxo falha sem promover lote parcial. Retomada reusa etapas confirmadas. |
-| Queda após criar versão ou trocar alias | Reconciliar intenção com registro, sem nova versão para a mesma origem. Verificar recuperação do alias anterior se a recarga falhar. |
-| Candidato inferior, melhor ou incompatível | Respectivamente preservar, promover ou bloquear com motivo. Testar que o ambiente de demonstração não altera o real. |
-| API sem modelo, vetor incompleto, vetor válido | Retornar 503, 422 e 200 respectivamente. No sucesso conferir versão e score com tolerância absoluta de 0,000001. |
+## Alcance dos testes
 
-**Registro de evidências** — para E01 a E09, anotar commit, configuração, dados reais ou sintéticos, comando, resultado esperado e observado e identificação da execução. No relatório simples em PDF, usar prints reais e legíveis da UI ou do terminal em execução, ocultando segredos. Distinguir experimentos simulados do teste reservado. O relatório complementa o README e o vídeo.
+A [integração contínua](../.github/workflows/ci.yml) usa dados sintéticos. A execução real foi validada localmente. O teste da feature store usa PostgreSQL e uma transação externa sempre revertida. Os [testes de publicação](../tests/integration/test_release.py) usam tabelas temporárias do PostgreSQL e um registro MLflow isolado em SQLite. Uma chave duplicada durante o COPY deve preservar o campeão anterior sem marcar o candidato como aprovado. Um timeout simulado na escrita da etiqueta após o commit deve permitir a retomada sem repetir a avaliação nem duplicar a fila. A recuperação de uma intenção de promoção interrompida tem cobertura unitária. Uma interrupção física de máquina ou falha simultânea de banco e MLflow não foi simulada. A validação do Dev Container foi feita com o Compose combinado e o terminal do serviço `dev`.
+
+A avaliação acadêmica atribui 30 pontos ao pipeline, 10 à documentação e 10 à apresentação. O [roteiro](pitch.md) prevê uma demonstração de 7min30. O vídeo e a postagem na plataforma da disciplina dependem da entrega final.
