@@ -14,10 +14,14 @@ flowchart TD
     A["Kaggle v3 ou ZIP local"] --> B["Bronze · CSV com SHA-256"]
     B --> S["Silver · tipagem e identidade"]
     S --> G["Gold · janelas e agregados horários"]
-    G --> F["Feature store · Parquet e PostgreSQL"]
+  end
+  subgraph FS["Feature store · transaction_risk_v1"]
+    G --> F["Publicar versão · manifesto e contrato de 29 atributos"]
+    F --> OFF["Offline · Parquet de treino, validação e teste"]
+    F --> ON["Online · PostgreSQL · vetores da janela de teste"]
   end
   subgraph ML["MLOps · model-lifecycle/mlops"]
-    F --> T["Treino · referência + três candidatos"]
+    OFF --> T["Treino · referência + três candidatos"]
     T --> V["MLflow · validação e registro"]
     V --> D{"Superou a política?"}
     D -->|Sim| C["Teste reservado e verificação da API"]
@@ -25,8 +29,10 @@ flowchart TD
     C --> P["Publicar @champion e fila"]
   end
   P --> API["FastAPI · score e versão"]
-  F --> API
+  ON -->|Consulta por dataset e transaction_id| API
 ```
+
+A **feature store** conecta a engenharia de dados ao MLOps por uma versão de dataset e pelo contrato `transaction_risk_v1`, com 29 atributos. A leitura **offline** usa Parquet para treino, validação e teste, com os rótulos em arquivos separados. A leitura **online** consulta `online_features` no PostgreSQL por `(dataset, transaction_id)` para atender `GET /transactions/{transaction_id}`. Neste laboratório, os vetores online são os da janela de teste. O manifesto publicado em `datasets` permite localizar os arquivos da mesma versão; `POST /predict` recebe os atributos diretamente na requisição.
 
 O Prefect agenda `card-fraud/daily` às **07h de Brasília**. Ele chama os dois fluxos com a mesma versão dos dados. Também é possível publicar a Gold sem treinar ou executar MLOps sobre uma versão já publicada. O conjunto é estático. Uma execução diária sem mudanças registra `SKIPPED_UNCHANGED` e reaproveita o trabalho confirmado.
 
