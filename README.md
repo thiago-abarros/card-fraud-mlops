@@ -104,11 +104,24 @@ Para auditar só a origem, rode `python3 scripts/profile_source.py data/creditca
 
 ## Desenvolvimento e operação
 
-- `make help` lista os alvos. `make lint`, `make test` e `make format` usam o ambiente travado por `uv.lock`. No Dev Container também se pode usar `uv run --locked pytest`. O Makefile do host usa o serviço de desenvolvimento para esses comandos.
-- No Dev Container, o worker lê o código montado a cada nova execução. A API recarrega ao editar `src`. Para mudar dependências, deployments ou configurações, reconstrua o ambiente. Fora dele o código está na imagem.
-- `make logs` e `make down` rodam no host. O segundo preserva os volumes. Caso uma porta esteja ocupada, copie `.env.example` para `.env`, ajuste as portas e recrie os serviços. Confirme os endereços com `make status`.
-- Sem acesso ao Docker no editor, use o terminal do host apenas para iniciar e parar a infraestrutura. Os demais comandos operam pela rede interna. O serviço PostgreSQL não expõe porta no host.
-- O [roteiro de demonstração](docs/pitch.md) descreve a apresentação. A gravação e a entrega acadêmica ainda estão pendentes.
+### O que vem no Dev Container
+
+Ao abrir com **Dev Containers: Reopen in Container**, o VS Code usa o serviço `dev` de `compose.yaml` com os ajustes de `.devcontainer/compose.yaml`. O ambiente inclui
+
+- Python 3.12, uv 0.8.17 e o ambiente virtual em `/opt/venv`, com dependências de execução e desenvolvimento instaladas pelo lockfile.
+- make, Git, curl e cliente PostgreSQL. Ruff e pytest vêm das dependências de desenvolvimento.
+- Extensões Python, Ruff, YAML, TOML, SQLTools e driver PostgreSQL. A conexão de laboratório **Fraud analytics** aponta para o serviço `db`.
+- Código montado em `/app`, dados locais em `/input` e volume compartilhado em `/lake`. O terminal já recebe as URLs e a configuração dos serviços.
+
+O Compose também inicia PostgreSQL, Prefect, MLflow, worker e API. O serviço `setup` registra os deployments e termina com código 0. O Dev Container executa `uv sync --locked && make status` na criação. A API recarrega ao editar `src` no ambiente de desenvolvimento. Novos runs do worker leem o código montado. Reconstrua as imagens ao alterar dependências ou configuração.
+
+### Referência dos comandos Make
+
+Consulte [a referência completa](docs/makefile.md) para ver os comandos executados, parâmetros e efeitos. `make help` lista os alvos. No host, os comandos de operação usam o worker e os de desenvolvimento usam um contêiner `dev` temporário. Dentro do Dev Container, executam diretamente com uv. `make up`, `make down` e `make logs` exigem o terminal do host.
+
+O comando `make down` preserva os volumes. Para alterar portas, copie `.env.example` para `.env`, ajuste os valores e recrie os serviços. Confirme os endereços com `make status`. O PostgreSQL não publica porta no host.
+
+O [roteiro de demonstração](docs/pitch.md) descreve a apresentação. A gravação e a entrega acadêmica ainda estão pendentes.
 
 ## Fonte
 
