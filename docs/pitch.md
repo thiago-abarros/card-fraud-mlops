@@ -27,3 +27,24 @@ Abra o projeto com **Dev Containers: Reopen in Container**. No terminal do cont�
 - Se uma promoção for rejeitada, mostre a decisão e explique a preservação do campeão. Confira os valores atuais com `make verify`.
 - Para demonstrar falhas, prepare `make demo` e `make smoke-failures` antes da gravação. A falha persistente é intencional. Consulte [as evidências](acceptance.md).
 - O vídeo final deve durar de 5 a 10 minutos. Inclua seu link e instruções de acesso na documentação de entrega.
+
+
+## Como explicar as decisões durante a apresentação
+
+Na etapa de arquitetura, siga o diagrama do README da origem até a API. Mostre que o manifesto liga os arquivos Parquet aos vetores online da mesma versão.
+
+> Se uma linha vier com um valor inválido, a Silver impede a publicação do lote. Assim conseguimos investigar a origem na Bronze e preservar a versão já publicada. A Gold organiza os dados em janelas para treino e análise.
+
+Ao mostrar Prefect, explique a passagem do identificador do lote.
+
+> Se dois lotes forem publicados próximos um do outro, cada execução de MLOps recebe o ID do lote que iniciou seu fluxo. Isso permite reproduzir a comparação e investigar a execução pela auditoria.
+
+No MLflow, mostre o alias champion e as versões candidatas.
+
+> Uma versão nova só assume o alias quando atende à política de seleção. Se a comparação empatar ou piorar uma métrica, preservamos o campeão. A versão e os parâmetros continuam disponíveis para análise.
+
+Na API, explique o valor operacional.
+
+> A consulta por ID recupera os atributos online e calcula o score com o campeão. No lote, ordenamos os scores e limitamos a fila à capacidade de revisão. A equipe pode investigar os casos selecionados.
+
+Use estes exemplos dentro dos minutos indicados na tabela. A [documentação de arquitetura](architecture.md) detalha os custos, limites e cenários de recuperação.

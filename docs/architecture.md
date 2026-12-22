@@ -1,5 +1,43 @@
 # Arquitetura e decisões
 
+## Como a solução funciona
+
+O objetivo é produzir uma fila de transações para revisão humana dentro de um orçamento de cinco por mil. O laboratório usa um conjunto histórico para simular a chegada de dados e comparar modelos. A fila é persistida para análise e a API permite consultar a pontuação de uma transação.
+
+```mermaid
+flowchart TD
+    SRC["Kaggle ou ZIP local"] --> B["Bronze · CSV verificado"]
+    B --> S["Silver · contrato, tipos e identidade"]
+    S --> G["Gold · janelas e agregados"]
+    G --> P["Publicação da versão e manifesto"]
+    P --> OFF["Feature store offline · Parquet"]
+    P --> ON["Feature store online · PostgreSQL"]
+    OFF --> T["Treino e validação dos candidatos"]
+    T --> M["MLflow · runs e versões"]
+    M --> D{"Política de promoção"}
+    D -->|Aprovado| C["Alias champion e fila"]
+    D -->|Rejeitado| R["Preservar campeão"]
+    C --> API["FastAPI · inferência"]
+    ON --> API
+```
+
+O Prefect coordena as etapas e passa o identificador do dataset entre os fluxos. O volume lake guarda os arquivos. O PostgreSQL mantém os metadados, atributos online, fila e auditoria. O MLflow guarda os registros de treinamento e os artefatos de modelos. A API usa o alias aprovado para carregar o modelo e consultar os atributos.
+
+### Decisões e situações de uso
+
+| Decisão | Quando gera valor | Custo ou limite |
+|---|---|---|
+| Medalhão | Se um lote tiver preço inválido ou esquema inesperado, a Silver rejeita a publicação. A Bronze permite investigar a origem e repetir o tratamento. | Mantemos arquivos intermediários e verificações de reconciliação. |
+| Feature store com contrato versionado | Ao consultar um ID pela API, os atributos vêm da mesma versão usada no experimento. A comparação offline/online detecta diferenças de ordem ou valor. | O laboratório materializa online apenas a janela de teste. Não há histórico por cliente. |
+| Prefect | A equipe pode republicar dados ou comparar modelos separadamente. Na rotina diária, o fluxo transmite o ID exato do lote ao treino. | Servidor e worker precisam estar ativos. Airflow também atenderia com outra organização dos fluxos. |
+| PostgreSQL | Se uma gravação da fila falhar, a transação e a recuperação preservam o resultado aprovado. Restrições e locks protegem publicações concorrentes. | O banco local exige manutenção e não oferece alta disponibilidade. |
+| MLflow e política de promoção | Um candidato mais recente pode perder na validação. O alias champion continua apontando para a versão aprovada e a decisão fica registrada. | MLflow e PostgreSQL não compartilham transação. A retomada reconcilia a publicação. |
+| Separação temporal | Um modelo treinado em transações anteriores é avaliado em uma janela posterior. Isso aproxima a avaliação do uso com novos lotes. | Dois dias de dados não medem sazonalidade nem garantem desempenho futuro. |
+| API e fila em lote | A API permite investigar uma transação; a fila ordena o lote conforme a capacidade da equipe. | O score não é uma probabilidade calibrada. A decisão final é humana. |
+| Docker, uv e Makefile | Um avaliador consegue subir os serviços, executar a mesma versão das dependências e repetir verificações pelo terminal. | A primeira execução depende de imagens, pacotes e acesso à fonte. |
+
+**Exemplo de ponta a ponta.** Se a mesma entrada for processada duas vezes, a identidade da versão permite reaproveitar a publicação. Se o código de transformação mudar, uma nova identidade permite comparar o resultado. Se o novo modelo não superar a política, o fluxo pode concluir com a decisão de preservar o campeão. Para investigar, consulte o estado no Prefect, os experimentos no MLflow e a auditoria no PostgreSQL.
+
 ## Por que Prefect?
 
 O projeto precisa atender a três situações operacionais. A equipe de dados pode corrigir e republicar um lote. A equipe de ML pode comparar modelos com uma versão já publicada. A rotina diária precisa executar as duas etapas em ordem e preservar a identidade do lote. O Prefect permite registrar os mesmos fluxos Python como deployments independentes e chamá-los como subfluxos na execução diária. Assim, o caminho manual e o agendado compartilham as mesmas regras de validação e publicação.
